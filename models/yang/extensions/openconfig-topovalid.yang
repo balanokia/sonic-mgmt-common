@@ -1,0 +1,502 @@
+module openconfig-topovalid {
+
+  yang-version "1";
+
+  namespace "http://openconfig.net/yang/topovalid/extension";
+
+  prefix "oc-topovalid";
+
+  import openconfig-interfaces { prefix oc-if; }
+  import ietf-yang-types { prefix yang; }
+  import openconfig-extensions { prefix oc-ext; }
+
+  organization
+    "SONiC";
+
+  contact
+    "SONiC community";
+
+  description
+    "LLDP topology assurance. The operator states which chassis ID the
+    neighbor on a port must advertise. The node compares it with the
+    chassis ID that LLDP learned and reports the result. The first
+    revision compares the chassis ID only.
+
+    The module is a SONiC extension and is not part of the OpenConfig
+    catalog. It is a top-level model, like openconfig-mclag, so that it is
+    served by the common application and does not depend on how LLDP
+    itself is served.
+
+    Naming follows RFC 7950 (identifier syntax) and RFC 8407 (lowercase
+    words separated by hyphens, no abbreviations, singular list names,
+    enumeration values in the same style), and the types of RFC 6991.
+    The containers 'config' and 'state' follow the OpenConfig layout that
+    the SONiC management framework serves; every config leaf is repeated
+    in state with the value in effect.
+
+    The summary has two node-wide action counters. They are counted when
+    the action happens and are not summed from per-interface values, so they
+    never go backwards when an interface leaves the expectations. Rates and
+    ratios are computed by the collector.
+
+    The tree is served by one subtree transformer. Config leaves map to
+    CONFIG_DB, state leaves to STATE_DB and COUNTERS_DB.";
+
+  oc-ext:openconfig-version "0.1.0";
+
+  revision "2026-12-23" {
+    description
+      "Initial revision.";
+    reference
+      "RFC 7950, RFC 8407, RFC 6991.";
+  }
+
+  oc-ext:catalog-organization "openconfig";
+  oc-ext:origin "openconfig";
+
+  // ---------------------------------------------------------------------
+  // typedefs
+  // ---------------------------------------------------------------------
+
+  typedef operating-mode {
+    type enumeration {
+      enum monitor {
+        description
+          "Evaluate and report. A confirmed mismatch is observed: reported
+          and never advertised.";
+      }
+      enum advisory {
+        description
+          "Monitor, plus a leased alarm record and an event. Device
+          configuration is not changed.";
+      }
+      enum operator-override {
+        description
+          "Advisory, plus a bounded administrative hold of a port whose
+          intent asks for one. Needs operator-override-acknowledged.";
+      }
+    }
+    description
+      "Operating mode of topology assurance.";
+  }
+
+  typedef chassis-id-subtype {
+    type enumeration {
+      enum chassis-component {
+        description "Based on an entity physical alias.";
+      }
+      enum interface-alias {
+        description "Based on an interface alias.";
+      }
+      enum port-component {
+        description "Based on the physical alias of a port or backplane component.";
+      }
+      enum mac-address {
+        description "Based on a unicast MAC address of a port of the chassis.";
+      }
+      enum network-address {
+        description "Based on a network address of the chassis.";
+      }
+      enum interface-name {
+        description "Based on an interface name.";
+      }
+      enum local {
+        description "Based on a locally assigned value.";
+      }
+    }
+    description
+      "Subtype of the Chassis ID value.";
+    reference
+      "IEEE Std 802.1AB-2026, 8.5.2 and Table 8-2.";
+  }
+
+  typedef check-name {
+    type enumeration {
+      enum chassis-id {
+        description
+          "The Chassis ID TLV, compared by value and by subtype.";
+        reference
+          "IEEE Std 802.1AB-2026, 8.5.2.";
+      }
+    }
+    description
+      "A validation check. The first revision has one.";
+  }
+
+  typedef check-result {
+    type enumeration {
+      enum pass {
+        description "The observed value equals the expected value.";
+      }
+      enum fail {
+        description "The observed value differs from the expected value.";
+      }
+      enum unknown {
+        description "The result could not be determined.";
+      }
+      enum skip {
+        description "No value is expected, so nothing is compared.";
+      }
+    }
+    description
+      "Result of one validation check.";
+  }
+
+  typedef port-verdict {
+    type enumeration {
+      enum match {
+        description "Every check passed.";
+      }
+      enum mismatch {
+        description "A check that is enforced failed.";
+      }
+      enum warn {
+        description
+          "Only a check that is not enforced failed. The port is reported
+          and no mitigation is raised.";
+      }
+      enum no-neighbor {
+        description "The port has an expectation but no neighbor is visible.";
+      }
+      enum intent-invalid {
+        description "The expectation for the port could not be validated.";
+      }
+      enum not-in-intent {
+        description "The port has no expectation and is not scored.";
+      }
+    }
+    description
+      "Aggregated verdict of the validation for one port.";
+  }
+
+  typedef mitigation-state {
+    type enumeration {
+      enum idle {
+        description "No mitigation record.";
+      }
+      enum pending {
+        description "A mismatch is being confirmed.";
+      }
+      enum observed {
+        description
+          "Monitor mode: a mismatch was confirmed and is reported only.";
+      }
+      enum alarmed {
+        description
+          "A leased alarm record exists. The device configuration is not
+          changed. Operator-override mode also reports this state after the
+          holds of one episode are used up and the alarm is escalated.";
+      }
+      enum held {
+        description
+          "Operator-override mode: a bounded hold is in progress. The port
+          is administratively down because of the mismatch, or is briefly
+          up for a probe between two holds.";
+      }
+    }
+    description
+      "State of the mitigation record of one port.";
+  }
+
+  typedef admission-recommendation {
+    type enumeration {
+      enum pass {
+        description "The node may be admitted.";
+      }
+      enum quarantine {
+        description "Hold the node for review.";
+      }
+      enum fail {
+        description "Do not admit the node.";
+      }
+    }
+    description
+      "Local recommendation. The fabric decides off-box.";
+  }
+
+  // ---------------------------------------------------------------------
+  // groupings
+  // ---------------------------------------------------------------------
+
+  grouping settings-parameters {
+    description
+      "Global behavior.";
+
+    leaf operating-mode {
+      type operating-mode;
+      default "monitor";
+      description
+        "Operating mode. In state this is the mode in effect: when
+        operator-override is configured without
+        operator-override-acknowledged, the node runs as advisory and the
+        state says advisory.";
+    }
+
+    leaf operator-override-acknowledged {
+      type boolean;
+      default "false";
+      description
+        "The operator accepts that in operator-override mode the node may
+        change the administrative state of a port. Without it the mode
+        operator-override is refused.";
+    }
+  }
+
+  grouping interface-expectation {
+    description
+      "What the operator expects to find on one port.";
+
+    leaf name {
+      type oc-if:base-interface-ref;
+      description
+        "Local interface.";
+    }
+
+    leaf expected-chassis-id {
+      type string {
+        length "1..255";
+      }
+      description
+        "Chassis ID value that the neighbor must advertise, in text form.";
+      reference
+        "IEEE Std 802.1AB-2026, 8.5.2.";
+    }
+
+    leaf expected-chassis-id-subtype {
+      type chassis-id-subtype;
+      description
+        "Subtype that the neighbor must advertise with the chassis ID.
+        When absent the subtype is not compared. A mac-address value is
+        compared as six octets without regard to case. Other subtypes are
+        compared exactly.";
+      reference
+        "IEEE Std 802.1AB-2026, Table 8-2.";
+    }
+  }
+
+  grouping interface-status {
+    description
+      "Result of the validation for one port.";
+
+    leaf verdict {
+      type port-verdict;
+      description
+        "Aggregated verdict.";
+    }
+
+    leaf-list failed-check {
+      type check-name;
+      description
+        "A check that is failing.";
+    }
+
+    leaf mitigation-state {
+      type mitigation-state;
+      description
+        "State of the mitigation record of this port.";
+    }
+
+    leaf last-change {
+      type yang:date-and-time;
+      description
+        "Time at which the verdict last changed.";
+    }
+  }
+
+  grouping check-result-parameters {
+    description
+      "One validation check.";
+
+    leaf name {
+      type check-name;
+      description
+        "The check.";
+    }
+
+    leaf result {
+      type check-result;
+      description
+        "Result of the check.";
+    }
+
+    leaf expected-value {
+      type string;
+      description
+        "Expected value. Present for a fail or unknown result.";
+    }
+
+    leaf observed-value {
+      type string;
+      description
+        "Observed value. Present for a fail or unknown result.";
+    }
+  }
+
+  grouping node-summary {
+    description
+      "Roll-up of the port verdicts of the node.";
+
+    leaf topology-score {
+      type decimal64 {
+        fraction-digits 1;
+        range "0.0..100.0";
+      }
+      description
+        "100.0 means every scored port matches its expectation.";
+    }
+
+    leaf admission-recommendation {
+      type admission-recommendation;
+      description
+        "Local admission recommendation derived from the score and the
+        mismatches.";
+    }
+
+    leaf mismatch-port-count {
+      type yang:gauge32;
+      description
+        "Number of ports whose verdict is mismatch now. It goes up and
+        down.";
+    }
+
+    leaf advised-actions-count {
+      type yang:counter64;
+      description
+        "Number of times the node advised the operator of a confirmed
+        mismatch by a syslog message of severity error (advisory mode).
+        The configuration of the device is not changed. Actions are counted,
+        not syslog lines, so syslog rate limiting does not lower the value.
+        It stays zero in monitor mode.";
+    }
+
+    leaf assured-actions-count {
+      type yang:counter64;
+      description
+        "Number of times the node administratively shut down a port
+        because of a confirmed mismatch, and logged it (operator-override
+        mode). It stays zero unless operator-override is active and
+        acknowledged.";
+    }
+
+    leaf discontinuity-time {
+      type yang:date-and-time;
+      description
+        "Time at which advised-actions-count and assured-actions-count were
+        last set to zero: the start of the node or a clear of the counters.
+        A collector must not compute a rate across a change of this time.";
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // data tree
+  // ---------------------------------------------------------------------
+
+  container topovalid {
+    description
+      "Expected chassis IDs, and the result of comparing them with the
+      LLDP neighbors.";
+
+    container settings {
+      description
+        "Global behavior of the node.";
+
+      container config {
+        must "operating-mode != 'operator-override' or operator-override-acknowledged = 'true'" {
+          error-message
+            "operator-override needs operator-override-acknowledged true.";
+        }
+        description
+          "Configuration.";
+
+        uses settings-parameters;
+      }
+
+      container state {
+        config false;
+        description
+          "Settings in effect.";
+
+        uses settings-parameters;
+      }
+    }
+
+    container interfaces {
+      description
+        "Expectation and result per interface.";
+
+      list interface {
+        key "name";
+        description
+          "One interface that has an expectation.";
+
+        leaf name {
+          type leafref {
+            path "../config/name";
+          }
+          description
+            "Interface name.";
+        }
+
+        container config {
+          must "not(expected-chassis-id-subtype) or expected-chassis-id" {
+            error-message
+              "expected-chassis-id-subtype needs expected-chassis-id.";
+          }
+          description
+            "Configured expectation.";
+
+          uses interface-expectation;
+        }
+
+        container state {
+          config false;
+          description
+            "Expectation in effect, and the result.";
+
+          uses interface-expectation;
+          uses interface-status;
+        }
+
+        container checks {
+          description
+            "Result of each validation check on this interface.";
+
+          list check {
+            key "name";
+            config false;
+            description
+              "One validation check.";
+
+            leaf name {
+              type leafref {
+                path "../state/name";
+              }
+              description
+                "The check.";
+            }
+
+            container state {
+              description
+                "Result of the check.";
+
+              uses check-result-parameters;
+            }
+          }
+        }
+      }
+    }
+
+    container summary {
+      description
+        "Roll-up for the whole node.";
+
+      container state {
+        config false;
+        description
+          "Summary state.";
+
+        uses node-summary;
+      }
+    }
+  }
+}
