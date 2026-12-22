@@ -14,6 +14,8 @@ openconfig-platform-transceiver.yang
 openconfig-sampling-sflow-annot.yang
 openconfig-sampling-sflow.yang
 openconfig-system-annot.yang
+openconfig-topovalid-annot.yang
+openconfig-topovalid.yang
 openconfig-vlan.yang
 sonic-platform-node.yang
 openconfig-p4rt.yang

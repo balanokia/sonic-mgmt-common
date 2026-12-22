@@ -13,3 +13,8 @@ SONICYANG_IMPORTS += sonic-vlan.yang
 SONICYANG_IMPORTS += sonic-mclag.yang
 SONICYANG_IMPORTS += sonic-types.yang
 SONICYANG_IMPORTS += sonic-vrf.yang
+
+# sonic-topovalid is the ConfigDB TOPOVALID_CONFIG / TOPOLOGY_INTENT schema.
+# Import it so CVL validates the writes of the openconfig-topovalid transformer
+# the same way it validates the writes of "config topovalid".
+SONICYANG_IMPORTS += sonic-topovalid.yang
