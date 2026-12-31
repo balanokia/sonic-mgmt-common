@@ -1,0 +1,3 @@
+# openconfig-topovalid follows RFC 7950 and RFC 8407 naming (lowercase,
+# hyphenated enumeration values), which the OpenConfig style checker does not accept.
+openconfig-topovalid

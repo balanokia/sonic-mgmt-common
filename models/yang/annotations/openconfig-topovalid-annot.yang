@@ -1,0 +1,32 @@
+module openconfig-topovalid-annot {
+
+    yang-version "1";
+
+    namespace "http://openconfig.net/yang/annotation/oc-topovalid-annot";
+    prefix "oc-topovalid-annot";
+
+    import sonic-extensions { prefix sonic-ext; }
+    import openconfig-topovalid { prefix oc-topovalid; }
+
+    organization
+        "SONiC";
+
+    contact
+        "SONiC";
+
+    description
+        "Annotations of the LLDP topology assurance model for the SONiC
+        transformer framework.";
+
+    revision 2026-12-23 {
+        description
+            "Initial revision.";
+    }
+
+    deviation /oc-topovalid:topovalid {
+        deviate add {
+            sonic-ext:subtree-transformer "topovalid_xfmr";
+            sonic-ext:path-transformer "topovalid_path_xfmr";
+        }
+    }
+}
